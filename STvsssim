@@ -1,0 +1,19 @@
+#!/bin/bash
+# Launcher fuer VideoStreamingServerSim (liest live_sim.bin statt vier Videodateien)
+# Aufruf: STvsssim [port] [live_sim.bin] [reihenfolge] [modus: pano|flat|raw]
+
+cd /opt/STvss || exit 1
+
+case "$(uname -s)" in
+    CYGWIN*|MINGW*|MSYS*)
+        # Windows-Java: Classpath-Trenner ist ';', Pfade im Windows-Format
+        OPENCV_ROOT=C:/Userspace/OpenCV/opencv
+        exec java --enable-native-access=ALL-UNNAMED \
+             -Djava.library.path="$OPENCV_ROOT/build/java/x64" \
+             -cp ".;$OPENCV_ROOT/build/java/opencv-4120.jar" VideoStreamingServerSim "$@"
+        ;;
+    *)
+        export LD_LIBRARY_PATH=/usr/lib/jni
+        exec java --enable-native-access=ALL-UNNAMED -cp .:/usr/share/java/opencv4/opencv-4100.jar VideoStreamingServerSim "$@"
+        ;;
+esac

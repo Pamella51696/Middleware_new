@@ -1,0 +1,130 @@
+# LiveFeedServer config = config.user.obstacles.yaml (curb detection + YOLO obstacles), adapted for LiveFeedServer:
+#   - results go back to LiveFeedServer on port 9090 (VideoStreamingServerSim / VideoStreamingServerFFmpeg started with -Dvision=on)
+#   - LiveFeedServer has no /meta, so detections are reported in CAMERA pixels; the Java side maps them into the panorama itself
+#   - curb model: OpenVINO road-segmentation-adas-0001 (as before). Without the openvino package use  $env:VISION_BACKEND="onnx"
+# Run (inside LiveFeedServer\vision):   $env:VISION_CONFIG="config.livefeed.yaml"; py -3.11 service.py
+vision:
+  enabled: true
+  mode: overlay_only  # overlay_only | metric | both
+
+  frame_source:
+    type: java_frame_tap
+    fallback: mjpeg
+    mjpeg_url: "http://127.0.0.1:9090/stitch"
+
+  middleware_url: "http://127.0.0.1:9090"   # LiveFeedServer port
+
+  model:
+    backend: openvino
+    onnx_path: "models/curb_segmentation.onnx"
+    input_width: 896
+    input_height: 512
+    # Per-camera curb mask tuning (pink overlay); see vision/postprocess.py
+    camera_profiles:
+      front: { min_pixels: 25, bottom_roi: 1.0, min_confidence: 0.21, edge_fallback: false, prob_fallback: false }
+      rear: { min_pixels: 12, bottom_roi: 1.0, min_confidence: 0.21, edge_fallback: false, prob_fallback: false, side_band: 0.55 }
+      left: { min_pixels: 12, bottom_roi: 1.0, min_confidence: 0.21, edge_fallback: false, prob_fallback: false, side: left,  side_band: 0.45, road_edge: false }  # set road_edge: true to also try the road-mask edge (experimental)
+      right: { min_pixels: 12, bottom_roi: 1.0, min_confidence: 0.21, edge_fallback: false, prob_fallback: false, side: right, side_band: 0.45, road_edge: false }  # set road_edge: true to also try the road-mask edge (experimental)
+
+  input:
+    coordinate_space: auto
+    allow_single_camera: true
+    allow_panorama: false   # LiveFeedServer has no /meta -> CAMERA_PIXELS, Java maps to the panorama
+
+  detection:
+    confidence_threshold: 0.21  # was 0.12 (reported a curb in every camera); 0.21 separated real curbs on our test clips - re-tune on vehicle footage
+    min_contour_area: 20
+    simplify_epsilon: 2.0
+    max_point_jump_px: 80.0
+    max_inference_fps: 15
+
+  temporal:
+    enabled: true
+    smoothing_alpha: 0.4
+    stable_frames_required: 2
+    stale_timeout_ms: 500
+    hold_on_miss_frames: 1
+
+  inference:
+    target_hz: 12
+    max_frame_age_ms: 2000
+    confidence_threshold: 0.12  # legacy fallback; prefer detection.confidence_threshold
+
+  output:
+    coordinate_space: PANORAMA_PIXELS
+    width: 2320
+    height: 360
+
+  server:
+    host: "127.0.0.1"
+    port: 8765
+
+  calibration:
+    profile: default  # default | synthetic-dev
+    directory: "calibration-profiles"   # no measured calibration yet -> no metric curb distance (overlay only)
+    allow_synthetic: false  # must be true (or VISION_ALLOW_SYNTHETIC=1) to publish metric from synthetic-dev
+    coordinate_frame: rear_axle
+    ground_plane_z_m: 0.0
+
+  distance:
+    method: ground_plane_projection
+    definition: euclidean_ground_plane
+    min_valid_distance_m: 0.05
+    max_valid_distance_m: 5.0
+    require_valid_calibration: true
+    allow_synthetic_calibration: false
+
+  metric:
+    mode: development  # development | calibrated | disabled
+    report_uncertainty: false
+    max_distance_jump_m: 0.75
+
+  validation:
+    min_detection_confidence: 0.21   # was 0.60: this model's confidence for a real curb is ~0.2-0.4, so 0.60 blocked EVERY metric distance
+    reject_invalid_projection: true
+    max_detection_age_ms: 500
+
+  ingest:
+    enabled: true
+    publish_hz: 10
+    sensor_id_prefix: "VISION_"
+    min_pano_strip_px: 40
+
+  obstacles:
+    enabled: true
+    sources: [yolo]                  # yolo = real object detector. road_holes = heuristic, OFF (it drew boxes on empty asphalt)
+    cameras: [front, rear, left, right]   # remove cameras you do not need (e.g. [front, rear]) to save CPU
+    onnx_path: "models/yolo_obstacle.onnx"   # YOLOv5 / YOLOv8 / YOLO11 ONNX export (COCO, 80 classes); 640 or smaller (416 = ~2x faster)
+    input_width: 640
+    input_height: 640
+    confidence_threshold: 0.25       # what YOLO may report; the tracker decides what is SHOWN (conf_start below)
+    nms_iou: 0.5
+    max_detections: 20
+    min_box_px: 12
+    allowed_classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, bench, chair, suitcase, backpack, potted plant, fire hydrant, stop sign]
+    # --- no more double boxes / label flip-flop -------------------------------------------------------------------------
+    vehicle_classes: [car, truck, bus]   # YOLO often gives one vehicle two of these labels; they are treated as ONE object
+    vehicle_nms_iou: 0.45                # two vehicle boxes overlapping this much = same vehicle (keep the most confident)
+    vehicle_contain: 0.85                # a vehicle box this far INSIDE another (wheel, door, window) = part of it, dropped
+    # --- no more flicker --------------------------------------------------------------------------------------------------
+    track:
+      conf_start: 0.40               # a NEW object must reach this confidence ...
+      conf_instant: 0.60             # ... and is shown at once from this confidence, otherwise after confirm_hits STRONG sightings
+      confirm_hits: 2
+      hold_ms: 2500                  # an object not seen for a moment stays visible this long (a missed frame does not blink it)
+      smooth: 0.6                    # 1 = jump to every new box, lower = calmer box
+    async_worker: true               # YOLO runs in its own thread: the curb loop is no longer slowed down by it
+    threads: 2                       # CPU threads for YOLO (0 = onnxruntime default = all cores, fights with the curb model)
+    # max_report_distance_m: 3.0     # optional: show only objects closer than this (">3.0 m" ones are hidden)
+    placeholder_distance:
+      row_at_0m: null
+      row_at_far: null
+      far_m: 3.0
+      per_camera: {}
+    hole_min_area_frac: 0.004
+    hole_max_area_frac: 0.25
+    hole_confirm_hits: 2
+    hole_confirm_window: 3
+    debug_dir: obstacle-debug
+    debug_every: 5
+    debug_max_files: 200

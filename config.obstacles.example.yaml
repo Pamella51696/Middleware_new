@@ -1,0 +1,39 @@
+# Add this block under `vision:` in YOUR config (2-space indent, same level as `model:`). Omit it or set enabled: false = nothing changes.
+  obstacles:
+    enabled: true
+    sources: [yolo]                  # yolo = real object detector. road_holes = heuristic, OFF (it drew boxes on empty asphalt)
+    cameras: [front, rear, left, right]   # remove cameras you do not need (e.g. [front, rear]) to save CPU
+    onnx_path: "models/yolo_obstacle.onnx"   # YOLOv5 / YOLOv8 / YOLO11 ONNX export (COCO, 80 classes); 640 or smaller (416 = ~2x faster)
+    input_width: 640
+    input_height: 640
+    confidence_threshold: 0.25       # what YOLO may report; the tracker decides what is SHOWN (conf_start below)
+    nms_iou: 0.5
+    max_detections: 20
+    min_box_px: 12
+    allowed_classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, bench, chair, suitcase, backpack, potted plant, fire hydrant, stop sign]
+    # --- no more double boxes / label flip-flop -------------------------------------------------------------------------
+    vehicle_classes: [car, truck, bus]   # YOLO often gives one vehicle two of these labels; they are treated as ONE object
+    vehicle_nms_iou: 0.45                # two vehicle boxes overlapping this much = same vehicle (keep the most confident)
+    vehicle_contain: 0.85                # a vehicle box this far INSIDE another (wheel, door, window) = part of it, dropped
+    # --- no more flicker --------------------------------------------------------------------------------------------------
+    track:
+      conf_start: 0.40               # a NEW object must reach this confidence ...
+      conf_instant: 0.60             # ... and is shown at once from this confidence, otherwise after confirm_hits STRONG sightings
+      confirm_hits: 2
+      hold_ms: 2500                  # an object not seen for a moment stays visible this long (a missed frame does not blink it)
+      smooth: 0.6                    # 1 = jump to every new box, lower = calmer box
+    async_worker: true               # YOLO runs in its own thread: the curb loop is no longer slowed down by it
+    threads: 2                       # CPU threads for YOLO (0 = onnxruntime default = all cores, fights with the curb model)
+    # max_report_distance_m: 3.0     # optional: show only objects closer than this (">3.0 m" ones are hidden)
+    placeholder_distance:
+      row_at_0m: null
+      row_at_far: null
+      far_m: 3.0
+      per_camera: {}
+    hole_min_area_frac: 0.004
+    hole_max_area_frac: 0.25
+    hole_confirm_hits: 2
+    hole_confirm_window: 3
+    debug_dir: obstacle-debug
+    debug_every: 5
+    debug_max_files: 200

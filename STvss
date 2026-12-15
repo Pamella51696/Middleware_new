@@ -1,0 +1,17 @@
+#!/bin/bash
+
+cd /opt/STvss
+
+case "$(uname -s)" in
+    CYGWIN*|MINGW*|MSYS*)
+        # Windows-Java: Classpath-Trenner ist ';', Pfade im Windows-Format
+        OPENCV_ROOT=C:/Userspace/OpenCV/opencv
+        java --enable-native-access=ALL-UNNAMED \
+             -Djava.library.path="$OPENCV_ROOT/build/java/x64" \
+             -cp ".;$OPENCV_ROOT/build/java/opencv-4120.jar" VideoStreamingServer
+        ;;
+    *)
+        export LD_LIBRARY_PATH=/usr/lib/jni && java -cp .:/usr/share/java/opencv4/opencv-4100.jar VideoStreamingServer
+        ;;
+esac
+
